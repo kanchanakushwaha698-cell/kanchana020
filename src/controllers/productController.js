@@ -1,4 +1,5 @@
 const { validationResult } = require('express-validator');
+const { Op } = require('sequelize');
 const Product = require('../models/Product');
 
 /**
@@ -62,7 +63,21 @@ const getProducts = async (req, res) => {
 
     countQuery = countQuery.where('price').gte(searchOptions.minPrice).lte(searchOptions.maxPrice);
 
-    const totalProducts = await countQuery.countDocuments();
+    const totalProducts = await Product.count({
+      where: {
+        ...(q && {
+          [Op.or]: [
+            { name: { [Op.like]: `%${q}%` } },
+            { description: { [Op.like]: `%${q}%` } }
+          ]
+        }),
+        ...(category && { category: { [Op.like]: `%${category}%` } }),
+        price: {
+          [Op.gte]: searchOptions.minPrice,
+          [Op.lte]: searchOptions.maxPrice
+        }
+      }
+    });
     const totalPages = Math.ceil(totalProducts / searchOptions.limit);
 
     res.status(200).json({
@@ -100,7 +115,13 @@ const getProduct = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const product = await Product.findById(id).populate('createdBy', 'name username email');
+    const product = await Product.findByPk(id, {
+      include: [{
+        model: require('../models/User'),
+        as: 'createdBy',
+        attributes: ['name', 'username', 'email']
+      }]
+    });
 
     if (!product) {
       return res.status(404).json({
@@ -109,8 +130,8 @@ const getProduct = async (req, res) => {
     }
 
     // Increment views if user is not the owner
-    if (!req.user || req.user.id !== product.createdBy._id.toString()) {
-      await product.incrementViews();
+    if (!req.user || req.user.id !== product.createdBy.id.toString()) {
+      await product.increment('views');
     }
 
     res.status(200).json({
@@ -233,14 +254,15 @@ const updateProduct = async (req, res) => {
     }
 
     // Update product
-    const updatedProduct = await Product.findByIdAndUpdate(
-      id,
-      updates,
-      { 
-        new: true,
-        runValidators: true
-      }
-    ).populate('createdBy', 'name username email');
+    await Product.update(updates, { where: { id } });
+
+    const updatedProduct = await Product.findByPk(id, {
+      include: [{
+        model: require('../models/User'),
+        as: 'createdBy',
+        attributes: ['name', 'username', 'email']
+      }]
+    });
 
     res.status(200).json({
       success: true,

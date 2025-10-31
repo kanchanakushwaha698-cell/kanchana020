@@ -1,5 +1,6 @@
 const { validationResult } = require('express-validator');
-const User = require('../models/User');
+const { Op } = require('sequelize');
+const { User } = require('../models');
 const { generateToken } = require('../utils/jwt');
 
 /**
@@ -12,66 +13,79 @@ const signup = async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
       return res.status(400).json({
-        error: 'Validation failed',
+        success: false,
+        message: 'Validation failed',
         details: errors.array()
       });
     }
 
     const { username, email, password, name } = req.body;
 
-    // Check if user already exists
+    // Check if user already exists with Sequelize
+    const { Op } = require('sequelize');
     const existingUser = await User.findOne({
-      $or: [
-        { email: email.toLowerCase() },
-        { username: username }
-      ]
+      where: {
+        [Op.or]: [
+          { email: email.toLowerCase() },
+          { username: username }
+        ]
+      }
     });
 
     if (existingUser) {
       const field = existingUser.email === email.toLowerCase() ? 'email' : 'username';
       return res.status(400).json({
-        error: `User with this ${field} already exists`
+        success: false,
+        message: `User with this ${field} already exists`
       });
     }
 
-    // Create new user
-    const user = new User({
+    // Create new user with Sequelize
+    const user = await User.create({
       name: name || username, // Use username as name if name not provided
       username,
       email: email.toLowerCase(),
       password
     });
 
-    await user.save();
-
-    // Generate token
+    // Generate token for immediate login
     const token = generateToken(user);
 
-    // Return success response (don't include token in signup response - user needs to login)
+    // Update last login (if method exists)
+    if (user.updateLastLogin) {
+      await user.updateLastLogin();
+    }
+
+    // Return success response with token for auto-login
     res.status(201).json({
       success: true,
       message: 'User registered successfully',
+      accessToken: token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         username: user.username,
         email: user.email,
-        role: user.role
+        role: user.role,
+        lastLoginAt: user.lastLoginAt
       }
     });
 
   } catch (error) {
     console.error('Signup error:', error);
     
-    if (error.code === 11000) {
-      const field = Object.keys(error.keyValue)[0];
+    // Handle Sequelize unique constraint error
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      const field = error.errors[0]?.path || 'field';
       return res.status(400).json({
-        error: `User with this ${field} already exists`
+        success: false,
+        message: `User with this ${field} already exists`
       });
     }
 
     res.status(500).json({
-      error: 'Registration failed. Please try again.'
+      success: false,
+      message: 'Registration failed. Please try again.'
     });
   }
 };
@@ -86,7 +100,8 @@ const login = async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
       return res.status(400).json({
-        error: 'Validation failed',
+        success: false,
+        message: 'Validation failed',
         details: errors.array()
       });
     }
@@ -94,18 +109,27 @@ const login = async (req, res) => {
     const { identifier, password } = req.body;
 
     // Find user by email or username
-    const user = await User.findByIdentifier(identifier);
+    const user = await User.findOne({
+      where: {
+        [Op.or]: [
+          { email: identifier },
+          { username: identifier }
+        ]
+      }
+    });
 
     if (!user) {
       return res.status(401).json({
-        error: 'Invalid credentials'
+        success: false,
+        message: 'Invalid credentials'
       });
     }
 
     // Check if user is active
     if (!user.isActive) {
       return res.status(401).json({
-        error: 'Account is deactivated. Please contact support.'
+        success: false,
+        message: 'Account is deactivated. Please contact support.'
       });
     }
 
@@ -114,12 +138,15 @@ const login = async (req, res) => {
 
     if (!isValidPassword) {
       return res.status(401).json({
-        error: 'Invalid credentials'
+        success: false,
+        message: 'Invalid credentials'
       });
     }
 
-    // Update last login
-    await user.updateLastLogin();
+    // Update last login (if method exists)
+    if (user.updateLastLogin) {
+      await user.updateLastLogin();
+    }
 
     // Generate token
     const token = generateToken(user);
@@ -140,19 +167,20 @@ const login = async (req, res) => {
       message: 'Login successful',
       accessToken: token,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         username: user.username,
         email: user.email,
         role: user.role,
-        lastLogin: user.lastLogin
+        lastLoginAt: user.lastLoginAt
       }
     });
 
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({
-      error: 'Login failed. Please try again.'
+      success: false,
+      message: 'Login failed. Please try again.'
     });
   }
 };
@@ -185,7 +213,7 @@ const logout = async (req, res) => {
  */
 const getProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
+    const user = await User.findByPk(req.user.id);
 
     if (!user) {
       return res.status(404).json({
@@ -196,12 +224,12 @@ const getProfile = async (req, res) => {
     res.status(200).json({
       success: true,
       user: {
-        id: user._id,
+        id: user.id,
         name: user.name,
         username: user.username,
         email: user.email,
         role: user.role,
-        lastLogin: user.lastLogin,
+        lastLoginAt: user.lastLoginAt,
         createdAt: user.createdAt
       }
     });
@@ -235,8 +263,10 @@ const updateProfile = async (req, res) => {
     // Check if username is already taken by another user
     if (username) {
       const existingUser = await User.findOne({
-        username,
-        _id: { $ne: userId }
+        where: {
+          username,
+          id: { [Op.ne]: userId }
+        }
       });
 
       if (existingUser) {
@@ -247,23 +277,24 @@ const updateProfile = async (req, res) => {
     }
 
     // Update user
-    const updatedUser = await User.findByIdAndUpdate(
-      userId,
-      { 
-        ...(name && { name }),
-        ...(username && { username })
-      },
-      { 
-        new: true,
-        runValidators: true
-      }
-    );
+    const updatedUser = await User.findByPk(userId);
+    if (!updatedUser) {
+      return res.status(404).json({
+        error: 'User not found'
+      });
+    }
+
+    // Update fields
+    if (name) updatedUser.name = name;
+    if (username) updatedUser.username = username;
+    
+    await updatedUser.save();
 
     res.status(200).json({
       success: true,
       message: 'Profile updated successfully',
       user: {
-        id: updatedUser._id,
+        id: updatedUser.id,
         name: updatedUser.name,
         username: updatedUser.username,
         email: updatedUser.email,
@@ -274,7 +305,8 @@ const updateProfile = async (req, res) => {
   } catch (error) {
     console.error('Update profile error:', error);
     
-    if (error.code === 11000) {
+    // Handle Sequelize unique constraint error
+    if (error.name === 'SequelizeUniqueConstraintError') {
       return res.status(400).json({
         error: 'Username is already taken'
       });

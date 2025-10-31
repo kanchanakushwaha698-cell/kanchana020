@@ -1,0 +1,54 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model User {
+  id         String    @id @default(uuid())
+  email      String    @unique
+  password   String
+  name       String?
+  role       String
+  twoFactorSecret String?
+  bannedAt   DateTime?
+  sessions   Session[]
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  audits     Audit[]   @relation("UserAudits")
+}
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  
+  @@index([userId])
+  @@index([token])
+}
+model Audit {
+  id        String   @id @default(uuid())
+  actorId   String
+  actor     User     @relation("UserAudits", fields: [actorId], references: [id], onDelete: Cascade)
+  action    String
+  target    String
+  before    Json?
+  after     Json?
+  ip        String?
+  ua        String?
+  createdAt DateTime @default(now())
+  
+  @@index([actorId])
+  @@index([createdAt])
+}
+model FeatureFlag {
+  key       String   @id
+  enabled   Boolean
+  rollout   Int      @default(100)
+  metadata  Json?
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}

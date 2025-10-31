@@ -1,0 +1,21 @@
+openapi: 3.1.0
+info:
+  title: Admin API
+  version: 1.0.0
+  description: API for admin dashboard and server management
+servers:
+  - url: /api/admin
+paths:
+  /health:
+    get:
+      summary: Health check
+      responses:
+        '200':
+          description: OK
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Prometheus metrics
+  # ...other endpoints

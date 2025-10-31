@@ -1,0 +1,48 @@
+version: '3.8'
+services:
+  db:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: admin_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+  redis:
+    image: redis:7
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+  mailhog:
+    image: mailhog/mailhog
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+  admin-backend:
+    build: .
+    depends_on:
+      - db
+      - redis
+      - mailhog
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/admin_db
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=your_jwt_secret
+      - JWT_REFRESH_SECRET=your_jwt_refresh_secret
+      - ADMIN_EMAIL=admin@example.com
+      - ADMIN_PASSWORD=admin123
+      - CORS_ORIGIN=http://localhost:5173
+      - PROMETHEUS_METRICS=true
+    ports:
+      - "4000:4000"
+    volumes:
+      - .:/app
+    command: npm run dev
+volumes:
+  db_data:
+  redis_data:

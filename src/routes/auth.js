@@ -10,6 +10,20 @@ const {
 } = require('../middlewares/validation');
 
 /**
+ * @route   GET /api/auth/health
+ * @desc    Auth service health check
+ * @access  Public
+ */
+router.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'auth',
+    timestamp: new Date().toISOString(),
+    message: 'Authentication service is running'
+  });
+});
+
+/**
  * @route   POST /api/auth/signup
  * @desc    Register a new user
  * @access  Public

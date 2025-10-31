@@ -1,5 +1,12 @@
 # Dependencies
 node_modules/
+admin/node_modules/
+
+# Databases
+*.sqlite
+*.db
+app.db
+database.sqlite
 
 # Environment variables
 .env
